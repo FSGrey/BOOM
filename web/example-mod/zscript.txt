@@ -1,0 +1,19 @@
+version "4.10"
+
+// Minimal example mod: proves ZScript runs in the browser build.
+// Draws a banner over the game and logs each level load to the console.
+class WebHelloHandler : EventHandler
+{
+	override void RenderOverlay(RenderEvent e)
+	{
+		String msg = "\cdZScript mod loaded\c- - running in WebAssembly + WebGL 2";
+		int w = SmallFont.StringWidth(msg);
+		Screen.DrawText(SmallFont, Font.CR_UNTRANSLATED, (320 - w) / 2, 4, msg,
+			DTA_VirtualWidth, 320, DTA_VirtualHeight, 200, DTA_FullscreenScale, FSMode_ScaleToFit43);
+	}
+
+	override void WorldLoaded(WorldEvent e)
+	{
+		Console.Printf("WebHelloHandler: level %s loaded", level.MapName);
+	}
+}

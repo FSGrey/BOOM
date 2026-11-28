@@ -1,0 +1,400 @@
+diff --git a/libraries/ZWidget/include/zwidget/window/window.h b/libraries/ZWidget/include/zwidget/window/window.h
+index 2a66bfa..1e56144 100644
+--- a/libraries/ZWidget/include/zwidget/window/window.h
++++ b/libraries/ZWidget/include/zwidget/window/window.h
+@@ -2,6 +2,7 @@
+ 
+ #include <memory>
+ #include <string>
++#include <vector>
+ #include <functional>
+ #include <cstdint>
+ #include <cstdlib>
+diff --git a/libraries/ZWidget/src/window/sdl2/sdl2_display_window.cpp b/libraries/ZWidget/src/window/sdl2/sdl2_display_window.cpp
+index d2aa22e..d9205a6 100644
+--- a/libraries/ZWidget/src/window/sdl2/sdl2_display_window.cpp
++++ b/libraries/ZWidget/src/window/sdl2/sdl2_display_window.cpp
+@@ -1,3 +1,4 @@
++#include <cmath>
+ #include "sdl2_display_window.h"
+ #include <SDL2/SDL_events.h>
+ #include <SDL2/SDL_video.h>
+diff --git a/src/common/2d/v_drawtext.cpp b/src/common/2d/v_drawtext.cpp
+index b7e97e9..c39efbb 100644
+--- a/src/common/2d/v_drawtext.cpp
++++ b/src/common/2d/v_drawtext.cpp
+@@ -22,6 +22,7 @@
+ **
+ */
+ 
++#include <cstring>
+ #include <stdlib.h>
+ #include <stdarg.h>
+ #include <ctype.h>
+@@ -668,16 +669,16 @@ std::u32string ConvertStringToUTF32(const chartype *string)
+ 	              std::is_same_v<chartype, char8_t>)
+ 	{
+ 		utf32String.resize(
+-			simdutf::utf32_length_from_utf8((const char *)string, std::char_traits<chartype>::length(string)), '\0');
+-		simdutf::convert_utf8_to_utf32((const char *)string, std::char_traits<chartype>::length(string),
++			simdutf::utf32_length_from_utf8((const char *)string, strlen((const char *)string)), '\0');
++		simdutf::convert_utf8_to_utf32((const char *)string, strlen((const char *)string),
+ 		                               utf32String.data());
+ 	}
+ 	else if constexpr (std::is_same_v<chartype, char16_t>)
+ 	{
+ 		utf32String.resize(
+-			simdutf::utf32_length_from_utf16((const char16_t *)string, std::char_traits<chartype>::length(string)),
++			simdutf::utf32_length_from_utf16((const char16_t *)string, strlen((const char *)string)),
+ 			'\0');
+-		simdutf::convert_utf16_to_utf32(string, std::char_traits<chartype>::length(string), utf32String);
++		simdutf::convert_utf16_to_utf32(string, strlen((const char *)string), utf32String);
+ 	}
+ 	else if constexpr (std::is_same_v<chartype, char32_t>)
+ 	{
+diff --git a/src/common/filesystem/source/file_directory.cpp b/src/common/filesystem/source/file_directory.cpp
+index ff14f72..6752e68 100644
+--- a/src/common/filesystem/source/file_directory.cpp
++++ b/src/common/filesystem/source/file_directory.cpp
+@@ -24,6 +24,7 @@
+ 
+ 
+ #include <sys/stat.h>
++#include <cerrno>
+ 
+ #include "resourcefile.h"
+ #include "fs_findfile.h"
+diff --git a/src/common/filesystem/source/filesystem.cpp b/src/common/filesystem/source/filesystem.cpp
+index 22adfd4..6eb9bed 100644
+--- a/src/common/filesystem/source/filesystem.cpp
++++ b/src/common/filesystem/source/filesystem.cpp
+@@ -27,6 +27,7 @@
+ 
+ #include <miniz.h>
+ #include <stdlib.h>
++#include <cerrno>
+ #include <ctype.h>
+ #include <string.h>
+ #include <inttypes.h>
+diff --git a/src/common/fonts/font.cpp b/src/common/fonts/font.cpp
+index 1b1c5c8..dcac752 100644
+--- a/src/common/fonts/font.cpp
++++ b/src/common/fonts/font.cpp
+@@ -24,6 +24,7 @@
+ 
+ // HEADER FILES ------------------------------------------------------------
+ 
++#include <cstring>
+ #include <climits>
+ #include <memory>
+ #include <string>
+@@ -1398,8 +1399,8 @@ int FFont::StringWidth(const uint8_t *string, int spacing) const
+ 		drawStrings.reserve(4);
+ 		std::u32string utf32String;
+ 		utf32String.resize(
+-			simdutf::utf32_length_from_utf8((const char *)string, std::char_traits<uint8_t>::length(string)), '\0');
+-		simdutf::convert_utf8_to_utf32((const char *)string, std::char_traits<uint8_t>::length(string),
++			simdutf::utf32_length_from_utf8((const char *)string, strlen((const char *)string)), '\0');
++		simdutf::convert_utf8_to_utf32((const char *)string, strlen((const char *)string),
+ 		                               utf32String.data());
+ 		ParseIntoIntermediateDrawStrings(utf32String, this, 0, drawStrings);
+ 
+diff --git a/src/common/platform/posix/sdl/i_system.cpp b/src/common/platform/posix/sdl/i_system.cpp
+index 6921eed..d7c1a2a 100644
+--- a/src/common/platform/posix/sdl/i_system.cpp
++++ b/src/common/platform/posix/sdl/i_system.cpp
+@@ -336,6 +336,10 @@ bool HoldingQueryKey(const char* key)
+ 
+ bool I_PickIWad (bool showwin, FStartupSelectionInfo& info)
+ {
++#ifdef __EMSCRIPTEN__
++	// No native launcher window in the browser; the web page picks the IWAD and passes -iwad.
++	showwin = false;
++#endif
+ 	if (!showwin)
+ 	{
+ 		return true;
+diff --git a/src/common/platform/posix/sdl/sdlglvideo.cpp b/src/common/platform/posix/sdl/sdlglvideo.cpp
+index 27e39a5..660e9e9 100644
+--- a/src/common/platform/posix/sdl/sdlglvideo.cpp
++++ b/src/common/platform/posix/sdl/sdlglvideo.cpp
+@@ -79,7 +79,13 @@ CUSTOM_CVAR(Bool, gl_debug, false, CVAR_ARCHIVE | CVAR_GLOBALCONFIG | CVAR_NOINI
+ {
+ 	Printf("This won't take effect until " GAMENAME " is restarted.\n");
+ }
+-CUSTOM_CVAR(Bool, gl_es, false, CVAR_ARCHIVE | CVAR_GLOBALCONFIG | CVAR_NOINITCALL)
++#ifdef __EMSCRIPTEN__
++#include <emscripten.h>
++#define GL_ES_DEFAULT true
++#else
++#define GL_ES_DEFAULT false
++#endif
++CUSTOM_CVAR(Bool, gl_es, GL_ES_DEFAULT, CVAR_ARCHIVE | CVAR_GLOBALCONFIG | CVAR_NOINITCALL)
+ {
+ 	Printf("This won't take effect until " GAMENAME " is restarted.\n");
+ }
+@@ -203,7 +209,12 @@ namespace Priv
+ 		if (gl_es)
+ 		{
+ 			SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_ES);
++#ifdef __EMSCRIPTEN__
++			// ES 3.0 context == WebGL 2
++			SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
++#else
+ 			SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 2);
++#endif
+ 			SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 0);
+ 		}
+ 		else if (glver[0] > 2)
+@@ -624,6 +635,10 @@ void SystemGLFrameBuffer::SetVSync( bool vsync )
+ void SystemGLFrameBuffer::SwapBuffers()
+ {
+ 	SDL_GL_SwapWindow(Priv::window);
++#ifdef __EMSCRIPTEN__
++	// Hand control back to the browser so the frame is presented and input is processed.
++	emscripten_sleep(0);
++#endif
+ }
+ 
+ 
+diff --git a/src/common/rendering/gles/gles_framebuffer.cpp b/src/common/rendering/gles/gles_framebuffer.cpp
+index 0d217b4..af83eea 100644
+--- a/src/common/rendering/gles/gles_framebuffer.cpp
++++ b/src/common/rendering/gles/gles_framebuffer.cpp
+@@ -169,6 +169,26 @@ void OpenGLFrameBuffer::Update()
+ 	Super::Update();
+ }
+ 
++// WebGL only permits glReadPixels with GL_RGBA/GL_UNSIGNED_BYTE, so read RGBA and pack to RGB.
++static void ReadPixelsRGB(int x, int y, int width, int height, uint8_t* dest)
++{
++#ifdef __EMSCRIPTEN__
++	TArray<uint8_t> rgba((size_t)width * height * 4, true);
++	glPixelStorei(GL_PACK_ALIGNMENT, 4);
++	glReadPixels(x, y, width, height, GL_RGBA, GL_UNSIGNED_BYTE, rgba.Data());
++	for (size_t i = 0, n = (size_t)width * height; i < n; i++)
++	{
++		dest[i * 3 + 0] = rgba[i * 4 + 0];
++		dest[i * 3 + 1] = rgba[i * 4 + 1];
++		dest[i * 3 + 2] = rgba[i * 4 + 2];
++	}
++#else
++	glPixelStorei(GL_PACK_ALIGNMENT, 1);
++	glReadPixels(x, y, width, height, GL_RGB, GL_UNSIGNED_BYTE, dest);
++	glPixelStorei(GL_PACK_ALIGNMENT, 4);
++#endif
++}
++
+ void OpenGLFrameBuffer::CopyScreenToBuffer(int width, int height, uint8_t* scr)
+ {
+ 	IntRect bounds;
+@@ -180,7 +200,7 @@ void OpenGLFrameBuffer::CopyScreenToBuffer(int width, int height, uint8_t* scr)
+ 
+ 	// strictly speaking not needed as the glReadPixels should block until the scene is rendered, but this is to safeguard against shitty drivers
+ 	glFinish();
+-	glReadPixels(0, 0, width, height, GL_RGB, GL_UNSIGNED_BYTE, scr);
++	ReadPixelsRGB(0, 0, width, height, scr);
+ }
+ 
+ //===========================================================================
+@@ -377,9 +397,7 @@ TArray<uint8_t> OpenGLFrameBuffer::GetScreenshotBuffer(int &pitch, ESSType &colo
+ 	// We cannot rely on SCREENWIDTH/HEIGHT here because the output may have been scaled.
+ 	TArray<uint8_t> pixels;
+ 	pixels.Resize(viewport.width * viewport.height * 3);
+-	glPixelStorei(GL_PACK_ALIGNMENT, 1);
+-	glReadPixels(viewport.left, viewport.top, viewport.width, viewport.height, GL_RGB, GL_UNSIGNED_BYTE, &pixels[0]);
+-	glPixelStorei(GL_PACK_ALIGNMENT, 4);
++	ReadPixelsRGB(viewport.left, viewport.top, viewport.width, viewport.height, &pixels[0]);
+ 
+ 	// Copy to screenshot buffer:
+ 	int w = SCREENWIDTH;
+diff --git a/src/common/rendering/gles/gles_hwtexture.cpp b/src/common/rendering/gles/gles_hwtexture.cpp
+index c0107e8..b886d71 100644
+--- a/src/common/rendering/gles/gles_hwtexture.cpp
++++ b/src/common/rendering/gles/gles_hwtexture.cpp
+@@ -63,6 +63,12 @@ unsigned int FHardwareTexture::lastbound[FHardwareTexture::MAX_TEXTURES];
+ //
+ //===========================================================================
+ 
++#ifdef __EMSCRIPTEN__
++#define WEBGL_CAN_MIPMAP (glTextureBytes != 1)
++#else
++#define WEBGL_CAN_MIPMAP true
++#endif
++
+ unsigned int FHardwareTexture::CreateTexture(unsigned char * buffer, int w, int h, int texunit, bool mipmap, const char *name)
+ {
+ 	int rh,rw;
+@@ -128,8 +134,28 @@ unsigned int FHardwareTexture::CreateTexture(unsigned char * buffer, int w, int
+ 		}
+ 		else
+ 		{
++#ifdef __EMSCRIPTEN__
++			// WebGL has no BGRA upload format: swizzle to RGBA on the CPU.
++			{
++				size_t bytes = (size_t)rw * rh * 4;
++				unsigned char* rgba = (unsigned char*)malloc(bytes);
++				for (size_t i = 0; i < bytes; i += 4)
++				{
++					rgba[i + 0] = buffer[i + 2];
++					rgba[i + 1] = buffer[i + 1];
++					rgba[i + 2] = buffer[i + 0];
++					rgba[i + 3] = buffer[i + 3];
++				}
++				if (deletebuffer) free(buffer);
++				buffer = rgba;
++				deletebuffer = true;
++			}
++			sourcetype = GL_RGBA;
++			texformat = GL_RGBA;
++#else
+ 			sourcetype = GL_BGRA; // These two must be the same
+ 			texformat = GL_BGRA;
++#endif
+ 		}
+ 	}
+ 	else
+@@ -162,7 +188,7 @@ unsigned int FHardwareTexture::CreateTexture(unsigned char * buffer, int w, int
+ 
+ 	if (deletebuffer && buffer) free(buffer);
+ 
+-	if (mipmap && TexFilter[gl_texture_filter].mipmapping)
++	if (mipmap && TexFilter[gl_texture_filter].mipmapping && WEBGL_CAN_MIPMAP)
+ 	{
+ 		glGenerateMipmap(GL_TEXTURE_2D);
+ 		mipmapped = true;
+@@ -220,7 +246,7 @@ unsigned int FHardwareTexture::Bind(int texunit, bool needmipmap)
+ 		if (texunit != 0) glActiveTexture(GL_TEXTURE0 + texunit);
+ 		glBindTexture(GL_TEXTURE_2D, glTexID);
+ 		// Check if we need mipmaps on a texture that was creted without them.
+-		if (needmipmap && !mipmapped && TexFilter[gl_texture_filter].mipmapping)
++		if (needmipmap && !mipmapped && TexFilter[gl_texture_filter].mipmapping && WEBGL_CAN_MIPMAP)
+ 		{
+ 			glGenerateMipmap(GL_TEXTURE_2D);
+ 			mipmapped = true;
+diff --git a/src/common/rendering/gles/gles_system.cpp b/src/common/rendering/gles/gles_system.cpp
+index abe0298..69028b5 100644
+--- a/src/common/rendering/gles/gles_system.cpp
++++ b/src/common/rendering/gles/gles_system.cpp
+@@ -61,6 +61,15 @@ static void* LoadGLES2Proc(const char* name)
+ 	}
+ }
+ 
++#elif defined __EMSCRIPTEN__
++
++#include <SDL.h>
++
++static void* LoadGLES2Proc(const char* name)
++{
++	return SDL_GL_GetProcAddress(name);
++}
++
+ #else
+ 
+ #include <dlfcn.h>
+@@ -225,6 +234,11 @@ namespace OpenGLESRenderer
+ 			gles.npotAvailable = CheckExtension("GL_OES_texture_npot");
+ 			gles.depthClampAvailable = CheckExtension("GL_EXT_depth_clamp");
+ 			gles.anistropicFilterAvailable = CheckExtension("GL_EXT_texture_filter_anisotropic");
++#ifdef __EMSCRIPTEN__
++			// WebGL 2 always has DEPTH24_STENCIL8 and full NPOT support.
++			gles.depthStencilAvailable = true;
++			gles.npotAvailable = true;
++#endif
+ 		}
+ 		else if (gles.glesMode == GLES_MODE_OGL2)
+ 		{
+diff --git a/src/common/rendering/v_framebuffer.cpp b/src/common/rendering/v_framebuffer.cpp
+index 3a54549..df74a20 100644
+--- a/src/common/rendering/v_framebuffer.cpp
++++ b/src/common/rendering/v_framebuffer.cpp
+@@ -22,6 +22,9 @@
+ **
+ */
+ 
++#ifdef __EMSCRIPTEN__
++#include <emscripten.h>
++#endif
+ #include <stdio.h>
+ 
+ 
+@@ -273,12 +276,20 @@ void DFrameBuffer::FPSLimit()
+ 		{
+ 			// We are too close to the deadline. OS sleep is not precise enough to wake us before it elapses.
+ 			// Yield execution and check time again.
++#ifdef __EMSCRIPTEN__
++			emscripten_sleep(0);
++#else
+ 			sleep_for(nanoseconds(0));
++#endif
+ 		}
+ 		else
+ 		{
+ 			// Sleep, but try to wake before deadline.
++#ifdef __EMSCRIPTEN__
++			emscripten_sleep((timeToWait - 2'000) / 1000);
++#else
+ 			sleep_for(microseconds(timeToWait - 2'000));
++#endif
+ 		}
+ 	}
+ }
+diff --git a/src/common/rendering/v_video.h b/src/common/rendering/v_video.h
+index 58ec51d..d82c58c 100644
+--- a/src/common/rendering/v_video.h
++++ b/src/common/rendering/v_video.h
+@@ -73,7 +73,9 @@ enum {
+ 	BACKEND_OPENGLES,
+ 	NUM_BACKEND,
+ 
+-#if defined(VID_BACKEND)
++#if defined(__EMSCRIPTEN__)
++	BACKEND_DEFAULT = BACKEND_OPENGLES, // WebGL 2
++#elif defined(VID_BACKEND)
+ 	BACKEND_DEFAULT = VID_BACKEND,
+ #elif defined(HAVE_VULKAN) and not defined(__APPLE__)
+ 	BACKEND_DEFAULT = BACKEND_VULKAN,
+diff --git a/src/common/utility/i_time.cpp b/src/common/utility/i_time.cpp
+index 718d787..038d7c4 100644
+--- a/src/common/utility/i_time.cpp
++++ b/src/common/utility/i_time.cpp
+@@ -22,6 +22,12 @@
+ **
+ */
+ 
++#ifdef __EMSCRIPTEN__
++#include <emscripten.h>
++#define SLEEP_MS(ms) emscripten_sleep(ms)
++#else
++#define SLEEP_MS(ms) std::this_thread::sleep_for(std::chrono::milliseconds(ms))
++#endif
+ #include <chrono>
+ #include <thread>
+ #include <assert.h>
+@@ -103,7 +109,7 @@ void I_WaitVBL(int count)
+ 	// Instead, it's used for delay purposes. Doom used a 70 Hz display mode,
+ 	// so that's what we use to determine how long to wait for.
+ 
+-	std::this_thread::sleep_for(std::chrono::milliseconds(1000 * count / 70));
++	SLEEP_MS(1000 * count / 70);
+ 	I_SetFrameTime();
+ }
+ 
+@@ -127,7 +133,7 @@ int I_WaitForTic(int prevtic, double const ticrate)
+ 
+ 			if (sleepTime > 2)
+ 			{
+-				std::this_thread::sleep_for(std::chrono::milliseconds(sleepTime - 2));
++				SLEEP_MS(sleepTime - 2);
+ 			}
+ 		}
+ 
+diff --git a/src/utility/trex/src/Atlas.cpp b/src/utility/trex/src/Atlas.cpp
+index 889e356..0f4d3a6 100644
+--- a/src/utility/trex/src/Atlas.cpp
++++ b/src/utility/trex/src/Atlas.cpp
+@@ -1,3 +1,4 @@
++#include <algorithm>
+ #include "Trex/Atlas.hpp"
+ #include "Trex/Font.hpp"
+ #include <ft2build.h>

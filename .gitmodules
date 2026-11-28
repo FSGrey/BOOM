@@ -1,0 +1,3 @@
+[submodule "uzdoom"]
+	path = uzdoom
+	url = https://github.com/UZDoom/UZDoom.git

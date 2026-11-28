@@ -1,0 +1,6 @@
+{
+  "title": "UZDoom Web",
+  "iwad": null,
+  "files": ["mod/example-mod.pk3"],
+  "args": []
+}

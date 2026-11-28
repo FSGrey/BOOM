@@ -1,0 +1,190 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>UZDoom Web</title>
+<script src="coi-serviceworker.js"></script>
+<style>
+  :root { --bg:#0d0d0f; --panel:#18181c; --line:#2c2c33; --fg:#e8e6e3; --dim:#9a978f; --accent:#d4442a; }
+  * { box-sizing: border-box; }
+  html, body { margin:0; height:100%; background:var(--bg); color:var(--fg);
+    font: 15px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  #launcher { max-width: 560px; margin: 0 auto; padding: 48px 16px; }
+  h1 { font-size: 28px; margin: 0 0 4px; letter-spacing: .02em; }
+  .sub { color: var(--dim); margin: 0 0 28px; }
+  .card { background: var(--panel); border:1px solid var(--line); border-radius: 10px; padding: 16px; margin-bottom: 14px; }
+  .card h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .08em; color: var(--dim); margin: 0 0 10px; }
+  .row { display:flex; gap:10px; align-items:center; flex-wrap: wrap; }
+  input[type=text] { flex:1; min-width: 0; background:#0f0f12; color:var(--fg); border:1px solid var(--line);
+    border-radius:6px; padding:8px 10px; font: 14px ui-monospace, monospace; }
+  label.file { display:inline-block; padding:8px 12px; border:1px dashed var(--line); border-radius:6px; cursor:pointer; color:var(--dim); }
+  label.file input { display:none; }
+  ul.files { list-style:none; margin:8px 0 0; padding:0; font: 13px ui-monospace, monospace; color: var(--dim); }
+  ul.files li { padding:2px 0; overflow-wrap:anywhere; }
+  button#play { width:100%; padding:14px; font-size:17px; font-weight:600; border:0; border-radius:8px;
+    background:var(--accent); color:#fff; cursor:pointer; }
+  button#play:disabled { opacity:.45; cursor:default; }
+  #status { color: var(--dim); font-size: 13px; margin-top: 10px; min-height: 1.4em; white-space: pre-wrap; }
+  .warn { color:#f0b35a; }
+  #game { display:none; position:fixed; inset:0; background:#000; }
+  #game canvas { width:100%; height:100%; display:block; outline:none; }
+  #log { display:none; position:fixed; left:0; right:0; bottom:0; max-height:35vh; overflow:auto; margin:0;
+    background:rgba(0,0,0,.85); color:#8f8; font: 12px ui-monospace, monospace; padding:8px; }
+  body.showlog #log { display:block; }
+</style>
+</head>
+<body>
+<div id="launcher">
+  <h1 id="title">UZDoom Web</h1>
+  <p class="sub">UZDoom compiled to WebAssembly, rendering through WebGL 2.</p>
+
+  <div class="card">
+    <h2>IWAD (base game)</h2>
+    <div id="iwad-hosted" class="row" hidden></div>
+    <div class="row" id="iwad-pick">
+      <label class="file">Choose IWAD…<input type="file" id="iwad" accept=".wad,.WAD,.ipk3,.pk3"></label>
+      <span id="iwad-name" style="color:var(--dim)">doom2.wad, freedoom2.wad, …</span>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>Mod files</h2>
+    <ul class="files" id="hosted-files"></ul>
+    <div class="row" style="margin-top:8px">
+      <label class="file">Add your own .wad / .pk3…<input type="file" id="extra" multiple accept=".wad,.pk3,.pk7,.zip,.deh,.bex"></label>
+    </div>
+    <ul class="files" id="extra-files"></ul>
+  </div>
+
+  <div class="card">
+    <h2>Extra command line</h2>
+    <div class="row"><input type="text" id="args" placeholder="+map MAP01 -skill 3" spellcheck="false"></div>
+  </div>
+
+  <button id="play" disabled>Loading engine…</button>
+  <div id="status"></div>
+</div>
+
+<div id="game"><canvas id="canvas" tabindex="-1" oncontextmenu="event.preventDefault()"></canvas></div>
+<pre id="log"></pre>
+
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const status = (msg, cls) => { $('status').textContent = msg; $('status').className = cls || ''; };
+  const logEl = $('log');
+  const log = (t) => { if (/\]87|\[=+/.test(t)) return; /* TTY progress bar */ t = t.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, ''); logEl.textContent += t + '\n'; if (logEl.textContent.length > 200000) logEl.textContent = logEl.textContent.slice(-100000); logEl.scrollTop = logEl.scrollHeight; };
+
+  const HOME = '/home/web_user';
+  let config = { title: 'UZDoom Web', iwad: null, files: [], args: [] };
+  let engineFiles = [];
+  let runtimeReady = false;
+
+  // Browser capability checks up front, so people get a clear message instead of a blank screen.
+  const problems = [];
+  if (!window.crossOriginIsolated) problems.push('Page is not cross-origin isolated (threads unavailable). Serve with COOP/COEP headers, see README.');
+  if (!document.createElement('canvas').getContext('webgl2')) problems.push('WebGL 2 is not available in this browser.');
+  if (problems.length) status(problems.join('\n'), 'warn');
+
+  async function fetchBytes(url, label) {
+    const res = await fetch(url);
+    if (!res.ok) throw new Error(`${label}: HTTP ${res.status}`);
+    const total = +res.headers.get('content-length') || 0;
+    if (!res.body || !total) return new Uint8Array(await res.arrayBuffer());
+    const reader = res.body.getReader(); const chunks = []; let got = 0;
+    for (;;) {
+      const { done, value } = await reader.read(); if (done) break;
+      chunks.push(value); got += value.length;
+      status(`Downloading ${label}… ${Math.round(got / total * 100)}%`);
+    }
+    const out = new Uint8Array(got); let o = 0; for (const c of chunks) { out.set(c, o); o += c.length; }
+    return out;
+  }
+  const baseName = (p) => p.split('/').pop();
+  const fileBytes = (f) => f.arrayBuffer().then((b) => new Uint8Array(b));
+
+  function refreshPlay() {
+    const haveIwad = config.iwad || $('iwad').files.length;
+    $('play').disabled = !runtimeReady || !haveIwad;
+    $('play').textContent = !runtimeReady ? 'Loading engine…' : haveIwad ? 'Play' : 'Choose an IWAD to play';
+  }
+
+  $('iwad').addEventListener('change', () => { $('iwad-name').textContent = $('iwad').files[0]?.name || ''; refreshPlay(); });
+  $('extra').addEventListener('change', () => {
+    $('extra-files').innerHTML = '';
+    for (const f of $('extra').files) { const li = document.createElement('li'); li.textContent = '+ ' + f.name; $('extra-files').append(li); }
+  });
+
+  async function loadConfig() {
+    try { config = Object.assign(config, await (await fetch('mod.json')).json()); } catch (e) { /* defaults */ }
+    try { engineFiles = await (await fetch('engine.json')).json(); } catch (e) { engineFiles = []; }
+    document.title = config.title; $('title').textContent = config.title;
+    if (config.iwad) {
+      $('iwad-hosted').hidden = false; $('iwad-hosted').textContent = '✓ ' + baseName(config.iwad) + ' (hosted)';
+      $('iwad-pick').hidden = true;
+    }
+    for (const f of config.files) { const li = document.createElement('li'); li.textContent = '✓ ' + baseName(f) + ' (hosted)'; $('hosted-files').append(li); }
+    if (!config.files.length) $('hosted-files').innerHTML = '<li>No hosted mod files configured in mod.json.</li>';
+    $('args').value = (config.args || []).join(' ');
+    refreshPlay();
+  }
+
+  async function play() {
+    $('play').disabled = true;
+    try {
+      const FS = Module.FS;
+      for (const f of engineFiles) FS.writeFile('/' + baseName(f), await fetchBytes('engine/' + f, baseName(f)));
+      FS.mkdirTree('/wads');
+      let iwadName;
+      if (config.iwad) { iwadName = baseName(config.iwad); FS.writeFile('/wads/' + iwadName, await fetchBytes(config.iwad, iwadName)); }
+      else { const f = $('iwad').files[0]; iwadName = f.name; FS.writeFile('/wads/' + iwadName, await fileBytes(f)); }
+
+      const modPaths = [];
+      for (const url of config.files) { const n = baseName(url); FS.writeFile('/wads/' + n, await fetchBytes(url, n)); modPaths.push('/wads/' + n); }
+      for (const f of $('extra').files) { FS.writeFile('/wads/' + f.name, await fileBytes(f)); modPaths.push('/wads/' + f.name); }
+
+      const args = ['-iwad', '/wads/' + iwadName];
+      if (modPaths.length) args.push('-file', ...modPaths);
+      const extra = $('args').value.trim(); if (extra) args.push(...extra.match(/"[^"]*"|\S+/g).map((s) => s.replace(/^"|"$/g, '')));
+
+      status('Starting UZDoom…');
+      log('> uzdoom ' + args.join(' '));
+      $('launcher').style.display = 'none'; $('game').style.display = 'block';
+      $('canvas').focus();
+      setInterval(() => FS.syncfs(false, () => {}), 10000); // persist saves + config
+      Module.callMain(args);
+    } catch (e) {
+      $('launcher').style.display = ''; $('game').style.display = 'none';
+      status('Failed: ' + e.message, 'warn'); refreshPlay();
+      console.error(e);
+    }
+  }
+  $('play').addEventListener('click', play);
+
+  // Shift+F12 toggles the raw engine log overlay (the in-game console uses ~ as usual).
+  window.addEventListener('keydown', (e) => { if (e.key === 'F12' && e.shiftKey) document.body.classList.toggle('showlog'); });
+  window.addEventListener('beforeunload', () => { try { Module.FS.syncfs(false, () => {}); } catch (e) {} });
+
+  window.Module = {
+    canvas: $('canvas'),
+    noInitialRun: true,
+    print: log,
+    printErr: log,
+    preRun: [() => {
+      const FS = Module.FS;
+      FS.mkdirTree(HOME);
+      FS.mount(Module.IDBFS || IDBFS, {}, HOME);
+      Module.addRunDependency('idbfs');
+      FS.syncfs(true, (err) => { if (err) console.warn('IDBFS load failed', err); Module.removeRunDependency('idbfs'); });
+    }],
+    onRuntimeInitialized: () => { runtimeReady = true; refreshPlay(); if (!problems.length) status(''); },
+    onAbort: (what) => { document.body.classList.add('showlog'); status('Engine aborted: ' + what, 'warn'); },
+    setStatus: (s) => { if (s) status(s); },
+  };
+  loadConfig();
+  const s = document.createElement('script'); s.src = 'uzdoom.js'; document.body.append(s);
+})();
+</script>
+</body>
+</html>
