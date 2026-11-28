@@ -4,6 +4,8 @@ This repo runs [UZDoom](https://github.com/UZDoom/UZDoom) (the GZDoom successor)
 compiled to **WebAssembly** and renders through UZDoom's GLES backend on **WebGL 2**. You host your WAD/PK3
 mod as static files. Visitors open the page, give it an IWAD, and play.
 
+![Freedoom MAP01 running in the browser with the example ZScript mod](docs/screenshot-map01.png)
+
 ```
 uzdoom/                 UZDoom upstream, git submodule (unmodified; patches applied at build time)
 web/patches/            Emscripten/WebGL 2 port patches for UZDoom
@@ -68,9 +70,32 @@ everything. Expect about 30 minutes on 4 cores the first time. The output is `we
 
 ## How the port works
 
-The patches in `web/patches/` touch 13 files. They make these changes:
+The patches in `web/patches/` touch 19 files. Without them, UZDoom builds for wasm but can't run in a browser:
 
-- Default to the GLES backend and request an ES 3.0 context, which maps to WebGL 2.
-- Yield to the browser in `SwapBuffers` and in UZDoom's sleep and tic-wait paths (`emscripten_sleep`).
-- Skip the native ZWidget IWAD launcher, because the web page picks the IWAD.
-- Fix a few missing includes and `std::char_traits<unsigned char>` uses that libc++ rejects.
+- **Backend:** default to the GLES backend and request an ES 3.0 context, which maps to WebGL 2.
+- **Shaders:** compile `shaders_gles` as `#version 300 es`, with macros mapping
+  `attribute`/`varying`/`texture2D`/`gl_FragColor`. WebGL rejects the GLSL ES 1.00 versions because they
+  index uniform arrays dynamically.
+- **Textures:** WebGL has no BGRA upload format, so textures are swizzled to RGBA on the CPU. Unsized
+  `GL_ALPHA` textures don't get mipmaps.
+- **Framebuffers:** use packed `DEPTH24_STENCIL8`, because WebGL requires depth and stencil to be one image.
+  Readbacks (screenshots, save thumbnails) use RGBA.
+- **Vertex attributes:** the `uvec4` bone-selector attribute is bound with the integer API, and its
+  generic value is set when the array is disabled.
+- **Main loop:** yield to the browser in `SwapBuffers` and in the sleep, tic-wait and frame-limiter paths
+  (`emscripten_sleep` + Asyncify).
+- **Dialogs:** skip the native ZWidget IWAD launcher. Fatal errors go to the page instead of the ZWidget
+  error window, which can't appear in a browser.
+- **libc++:** fix a few missing includes and `std::char_traits<unsigned char>` uses.
+
+## Status
+
+Tested in headless Chromium (SwiftShader WebGL 2) with Freedoom Phase 2 and `example-mod.pk3`:
+
+- [x] Boots, loads the IWAD and PK3s, compiles ZScript, runs the title loop
+- [x] Renders 3D levels through WebGL 2 (MAP01), HUD, menus
+- [x] ZScript event handlers from a hosted mod run (`RenderOverlay`, `WorldLoaded`)
+- [x] Keyboard and mouse input
+- [ ] Sound and music (built with `NO_OPENAL` for now)
+- [ ] Real-GPU browsers and performance tuning (Asyncify adds overhead; JSPI would be leaner once
+      Firefox ships it)

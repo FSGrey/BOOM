@@ -179,6 +179,11 @@
       FS.syncfs(true, (err) => { if (err) console.warn('IDBFS load failed', err); Module.removeRunDependency('idbfs'); });
     }],
     onRuntimeInitialized: () => { runtimeReady = true; refreshPlay(); if (!problems.length) status(''); },
+    onFatalError: (msg) => {
+      document.body.classList.add('showlog');
+      $('launcher').style.display = ''; $('game').style.display = 'none';
+      status('UZDoom error:\n' + msg, 'warn');
+    },
     onAbort: (what) => { document.body.classList.add('showlog'); status('Engine aborted: ' + what, 'warn'); },
     setStatus: (s) => { if (s) status(s); },
   };

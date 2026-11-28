@@ -100,10 +100,29 @@ index 1b1c5c8..dcac752 100644
  		ParseIntoIntermediateDrawStrings(utf32String, this, 0, drawStrings);
  
 diff --git a/src/common/platform/posix/sdl/i_system.cpp b/src/common/platform/posix/sdl/i_system.cpp
-index 6921eed..d7c1a2a 100644
+index 6921eed..70ff342 100644
 --- a/src/common/platform/posix/sdl/i_system.cpp
 +++ b/src/common/platform/posix/sdl/i_system.cpp
-@@ -336,6 +336,10 @@ bool HoldingQueryKey(const char* key)
+@@ -137,9 +137,17 @@ void Unix_I_FatalError(const char* errortext)
+ #endif
+ 
+ 
++#ifdef __EMSCRIPTEN__
++#include <emscripten.h>
++#endif
++
+ void I_ShowFatalError(const char *message)
+ {
+-#ifdef __APPLE__
++#ifdef __EMSCRIPTEN__
++	// No native error window in the browser: hand the message to the page.
++	fprintf(stderr, "Fatal error: %s\n", message);
++	EM_ASM({ if (Module.onFatalError) Module.onFatalError(UTF8ToString($0)); }, message);
++#elif defined __APPLE__
+ 	Mac_I_FatalError(message);
+ #elif defined __unix__
+ 	Unix_I_FatalError(message);
+@@ -336,6 +344,10 @@ bool HoldingQueryKey(const char* key)
  
  bool I_PickIWad (bool showwin, FStartupSelectionInfo& info)
  {
@@ -157,6 +176,33 @@ index 27e39a5..660e9e9 100644
  }
  
  
+diff --git a/src/common/rendering/gles/gles_buffers.cpp b/src/common/rendering/gles/gles_buffers.cpp
+index 02be9f6..a2ffad6 100644
+--- a/src/common/rendering/gles/gles_buffers.cpp
++++ b/src/common/rendering/gles/gles_buffers.cpp
+@@ -294,6 +294,10 @@ void GLVertexBuffer::Bind(int *offsets)
+ 		if (attrinf.size == 0)
+ 		{
+ 			glDisableVertexAttribArray(i);
++#ifdef __EMSCRIPTEN__
++			// WebGL 2 checks the generic value's type against the shader input (uvec4 aBoneSelector).
++			if (i == VATTR_BONESELECTOR) glVertexAttribI4ui(i, 0, 0, 0, 0);
++#endif
+ 		}
+ 		else
+ 		{
+@@ -303,7 +307,11 @@ void GLVertexBuffer::Bind(int *offsets)
+ 				glVertexAttribPointer(i, attrinf.size, attrinf.format, attrinf.normalize, (GLsizei)mStride, (void*)(intptr_t)ofs);
+ 			else
+ 			{
++#ifdef __EMSCRIPTEN__
++				if (true) // WebGL 2 has integer vertex attributes
++#else
+ 				if (gles.glesMode >= GLES_MODE_OGL3)
++#endif
+ 					glVertexAttribIPointer(i, attrinf.size, attrinf.format, (GLsizei)mStride, (void*)(intptr_t)ofs);
+ 			}
+ 		}
 diff --git a/src/common/rendering/gles/gles_framebuffer.cpp b/src/common/rendering/gles/gles_framebuffer.cpp
 index 0d217b4..af83eea 100644
 --- a/src/common/rendering/gles/gles_framebuffer.cpp
@@ -272,8 +318,33 @@ index c0107e8..b886d71 100644
  		{
  			glGenerateMipmap(GL_TEXTURE_2D);
  			mipmapped = true;
+diff --git a/src/common/rendering/gles/gles_shader.cpp b/src/common/rendering/gles/gles_shader.cpp
+index e141424..d0abf51 100644
+--- a/src/common/rendering/gles/gles_shader.cpp
++++ b/src/common/rendering/gles/gles_shader.cpp
+@@ -394,6 +394,8 @@ bool FShader::Load(const char * name, const char * vert_prog_lump_, const char *
+ 	vp_comb.Format("#version %s\n\n#define NO_CLIPDISTANCE_SUPPORT\n", gles.shaderVersionString);
+ 
+ 	FString fp_comb = vp_comb;
++	vp_comb << GLES_ShaderCompatHeader(gles.shaderVersionString, true);
++	fp_comb << GLES_ShaderCompatHeader(gles.shaderVersionString, false);
+ 	vp_comb << defines << i_data.GetChars();
+ 	fp_comb << "$placeholder$\n" << defines << i_data.GetChars();
+ 
+diff --git a/src/common/rendering/gles/gles_shaderprogram.cpp b/src/common/rendering/gles/gles_shaderprogram.cpp
+index 4539ed2..1b1dfba 100644
+--- a/src/common/rendering/gles/gles_shaderprogram.cpp
++++ b/src/common/rendering/gles/gles_shaderprogram.cpp
+@@ -239,6 +239,7 @@ FString FShaderProgram::PatchShader(ShaderType type, const FString &code, const
+ 	FString patchedCode;
+ 
+ 	patchedCode.AppendFormat("#version %s\n", gles.shaderVersionString);
++	patchedCode << GLES_ShaderCompatHeader(gles.shaderVersionString, type == Vertex);
+ 
+ 	patchedCode += GetGLSLPrecision();
+ 
 diff --git a/src/common/rendering/gles/gles_system.cpp b/src/common/rendering/gles/gles_system.cpp
-index abe0298..69028b5 100644
+index abe0298..e55b551 100644
 --- a/src/common/rendering/gles/gles_system.cpp
 +++ b/src/common/rendering/gles/gles_system.cpp
 @@ -61,6 +61,15 @@ static void* LoadGLES2Proc(const char* name)
@@ -292,7 +363,7 @@ index abe0298..69028b5 100644
  #else
  
  #include <dlfcn.h>
-@@ -225,6 +234,11 @@ namespace OpenGLESRenderer
+@@ -225,6 +234,12 @@ namespace OpenGLESRenderer
  			gles.npotAvailable = CheckExtension("GL_OES_texture_npot");
  			gles.depthClampAvailable = CheckExtension("GL_EXT_depth_clamp");
  			gles.anistropicFilterAvailable = CheckExtension("GL_EXT_texture_filter_anisotropic");
@@ -300,10 +371,34 @@ index abe0298..69028b5 100644
 +			// WebGL 2 always has DEPTH24_STENCIL8 and full NPOT support.
 +			gles.depthStencilAvailable = true;
 +			gles.npotAvailable = true;
++			gles.shaderVersionString = "300 es";
 +#endif
  		}
  		else if (gles.glesMode == GLES_MODE_OGL2)
  		{
+diff --git a/src/common/rendering/gles/gles_system.h b/src/common/rendering/gles/gles_system.h
+index cb7e281..f114599 100644
+--- a/src/common/rendering/gles/gles_system.h
++++ b/src/common/rendering/gles/gles_system.h
+@@ -42,6 +42,18 @@
+ 
+ #define USE_GLAD_LOADER 0 // Set to 1 to use the GLAD loader, otherwise use noramal GZDoom loader for PC
+ 
++#ifdef __cplusplus
++// The GLES shaders are written in GLSL ES 1.00 style. When compiling them as
++// "#version 300 es" (WebGL 2) these macros map the old keywords onto 3.00 ones.
++inline const char* GLES_ShaderCompatHeader(const char* version, bool vertex)
++{
++	if (strcmp(version, "300 es") != 0) return "";
++	return vertex
++		? "#define attribute in\n#define varying out\n#define texture2D texture\n"
++		: "#define varying in\n#define texture2D texture\nout highp vec4 uz_FragColor;\n#define gl_FragColor uz_FragColor\n";
++}
++#endif
++
+ #if (USE_GLAD_LOADER)
+ 	#include "glad/glad.h"
+ 
 diff --git a/src/common/rendering/v_framebuffer.cpp b/src/common/rendering/v_framebuffer.cpp
 index 3a54549..df74a20 100644
 --- a/src/common/rendering/v_framebuffer.cpp
